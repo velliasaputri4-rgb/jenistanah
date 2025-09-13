@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TaniQ — Analisis Tanah Sederhana</title>
+  <style>
+    :root{--green:#0f9d58;--bg:#f7fdf7;--card:#ffffff}
+    body{font-family:Inter,system-ui,Arial,sans-serif;margin:16px;background:var(--bg);color:#153;}
+    .app{max-width:860px;margin:18px auto;padding:18px}
+    header{display:flex;gap:12px;align-items:center}
+    header h1{font-size:20px;margin:0;color:var(--green)}
+    .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 6px 20px rgba(6,95,70,0.06);}
+    form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+    label{font-size:13px;color:#0b3}
+    input[type=number],select{width:100%;padding:10px;border-radius:8px;border:1px solid #dbe;box-sizing:border-box}
+    .full{grid-column:1/-1}
+    .actions{display:flex;gap:8px;align-items:center}
+    button{background:var(--green);color:#fff;padding:10px 12px;border-radius:8px;border:none;cursor:pointer}
+    button.secondary{background:#e6f3ea;color:#0b3}
+    .result{margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .box{padding:12px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.9), rgba(250,255,250,0.9));border:1px solid #eef}
+    ul{margin:8px 0 0 16px}
+    small{color:#666}
+    footer{margin-top:14px;font-size:13px;color:#556}
+    @media(max-width:640px){form{grid-template-columns:1fr} .result{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="card" style="padding:10px;border-radius:10px;display:inline-block">🧪</div>
+      <h1>Analisis Tanah Sederhana — TaniQ</h1>
+    </header>
+
+    <section class="card" style="margin-top:12px">
+      <p>Masukkan data tanah (pH, kelembaban tanah, jenis tanah). Aplikasi akan memberikan rekomendasi tanaman cocok dan saran pupuk/penanganan dasar.</p>
+
+      <form id="soilForm">
+        <div>
+          <label for="ph">pH Tanah</label>
+          <input id="ph" type="number" step="0.1" min="0" max="14" value="6.5" required />
+          <small>Rentang 0 - 14. Nilai ideal umumnya 5.5 - 7 untuk kebanyakan tanaman.</small>
+        </div>
+
+        <div>
+          <label for="moist">Kelembaban Tanah (%)</label>
+          <input id="moist" type="number" step="1" min="0" max="100" value="50" required />
+          <small>Persentase perkiraan kelembaban (0 = sangat kering, 100 = jenuh).</small>
+        </div>
+
+        <div>
+          <label for="soiltype">Jenis Tanah</label>
+          <select id="soiltype">
+            <option value="loam" selected>Loam (Gembur / Campuran)</option>
+            <option value="clay">Clay (Liat)</option>
+            <option value="sandy">Sandy (Berpasir)</option>
+            <option value="silt">Silt (Lempung halus)</option>
+            <option value="peat">Peat (Organik / Gambut)</option>
+          </select>
+          <small>Pilih yang paling mendekati kondisi lahan.</small>
+        </div>
+
+        <div class="full actions">
+          <button type="submit">Analisis</button>
+          <button type="button" class="secondary" id="saveBtn">Simpan ke Local</button>
+          <button type="button" class="secondary" id="resetBtn">Reset</button>
+        </div>
+      </form>
+
+      <div class="result" id="resultArea" aria-live="polite" style="margin-top:10px;display:none">
+        <div class="box" id="cropRec">
+          <h3>Rekomendasi Tanaman</h3>
+          <div id="cropList">-</div>
+        </div>
+        <div class="box" id="fertRec">
+          <h3>Saran Pupuk & Penanganan</h3>
+          <div id="fertList">-</div>
+        </div>
+      </div>
+
+      <footer>
+        <small>Catatan: Rekomendasi bersifat umum. Untuk hasil terbaik, kombinasikan dengan analisis laboratorium & saran ahli setempat.</small>
+      </footer>
+    </section>
+  </div>
+
+  <script>
+    // Simple database: tanaman dengan rentang pH & kelembaban & cocok untuk soil types
+    const crops = [
+      { name:'Padi (Rice)', ph:[5.0,6.5], moist:[60,100], soils:['clay','loam','peat'] },
+      { name:'Jagung (Corn)', ph:[5.5,7.5], moist:[40,70], soils:['loam','sandy'] },
+      { name:'Kedelai (Soybean)', ph:[6.0,7.5], moist:[40,70], soils:['loam','sandy'] },
+      { name:'Kentang (Potato)', ph:[5.0,6.5], moist:[50,80], soils:['sandy','loam'] },
+      { name:'Cabai (Chili)', ph:[5.5,6.8], moist:[45,75], soils:['loam'] },
+      { name:'Singkong (Cassava)', ph:[5.0,7.0], moist:[20,60], soils:['sandy','loam'] },
+      { name:'Bayam / Sayuran Daun', ph:[6.0,7.0], moist:[50,80], soils:['loam','silt'] },
+      { name:'Kedelai/Palawija Tahan Kering (Sorghum)', ph:[5.5,7.5], moist:[15,55], soils:['sandy','loam'] }
+    ];
+
+    const form = document.getElementById('soilForm');
+    const resultArea = document.getElementById('resultArea');
+    const cropList = document.getElementById('cropList');
+    const fertList = document.getElementById('fertList');
+    const saveBtn = document.getElementById('saveBtn');
+    const resetBtn = document.getElementById('resetBtn');
+
+    function analyze(ph, moist, soil){
+      const matches = crops.map(c => {
+        // check ph and moist compatibility
+        const phMatch = ph >= c.ph[0] && ph <= c.ph[1];
+        const moistMatch = moist >= c.moist[0] && moist <= c.moist[1];
+        const soilMatch = c.soils.includes(soil);
+        // score for ranking
+        let score = 0; if(phMatch) score += 2; if(moistMatch) score += 2; if(soilMatch) score += 1;
+        return Object.assign({}, c, {score, phMatch, moistMatch, soilMatch});
+      });
+
+      // filter those with any positive score and sort
+      const filtered = matches.filter(m => m.score>0).sort((a,b)=>b.score-a.score);
+      return filtered;
+    }
+
+    function generateFertilizerAdvice(ph, moist, soil){
+      const adv = [];
+      // pH handling
+      if(ph < 5.5) adv.push('Tanah bersifat agak asam. Pertimbangkan pemupukan kapur (dolomit/kapur pertanian) untuk menaikkan pH secara perlahan.');
+      else if(ph > 7.5) adv.push('Tanah agak basa. Tambahkan bahan organik (kompos, pupuk kandang) dan pertimbangkan aplikasi belerang bila perlu.');
+      else adv.push('pH tanah dalam rentang netral cocok untuk banyak tanaman. Jaga organik tanah agar tetap seimbang.');
+
+      // kelembaban handling
+      if(moist < 35) adv.push('Kelembaban rendah: gunakan irigasi/penyiraman teratur, mulsa untuk mengurangi penguapan. Pilih varietas tahan kering jika perlu.');
+      else if(moist > 75) adv.push('Kelembaban tinggi: pastikan drainase baik untuk mencegah pembusukan akar; pilih varietas yang toleran terhadap genangan jika relevant.');
+      else adv.push('Kelembaban moderat - kondisi baik, tetap jaga pengelolaan air.');
+
+      // soil type handling
+      if(soil === 'sandy') adv.push('Tanah berpasir cenderung cepat kering dan miskin nutrisi — tambah kompos dan pemupukan teratur (N dan K).');
+      if(soil === 'clay') adv.push('Tanah liat menyimpan air baik tapi bisa padat — lakukan pengelolaan drainase dan perbaiki struktur dengan bahan organik.');
+
+      // generic fertilizer suggestions
+      adv.push('Saran pupuk umum: menggunakan pupuk NPK seimbang sesuai fase tanaman. Untuk fase pertumbuhan vegetatif, tingkatkan N; untuk pengisian buah/biji, tingkatkan P dan K.');
+      adv.push('Untuk praktik organik: gunakan kompos matang, pupuk kandang, dan adopsi rotasi tanaman untuk menjaga kesuburan.');
+
+      return adv;
+    }
+
+    form.addEventListener('submit', (e)=>{
+      e.preventDefault();
+      const ph = parseFloat(document.getElementById('ph').value);
+      const moist = parseInt(document.getElementById('moist').value,10);
+      const soil = document.getElementById('soiltype').value;
+
+      const recs = analyze(ph, moist, soil);
+
+      // show results
+      resultArea.style.display = 'grid';
+
+      if(recs.length === 0){
+        cropList.innerHTML = '<p>Tidak ditemukan rekomendasi yang cocok berdasarkan input. Coba ubah nilai pH/kelembaban atau pilih jenis tanah lain.</p>';
+      } else {
+        const top = recs.slice(0,5);
+        cropList.innerHTML = top.map(r => {
+          const badges = [];
+          if(r.phMatch) badges.push('pH ok');
+          if(r.moistMatch) badges.push('Kelembaban ok');
+          if(r.soilMatch) badges.push('Soil ok');
+          return `<div style="margin-bottom:6px"><strong>${r.name}</strong><div><small>${badges.join(' • ')}</small></div></div>`;
+        }).join('');
+      }
+
+      const adv = generateFertilizerAdvice(ph, moist, soil);
+      fertList.innerHTML = '<ul>' + adv.map(a => `<li>${a}</li>`).join('') + '</ul>';
+
+      // store last analysis in memory (but not auto-save)
+      window.lastAnalysis = {ph,moist,soil,recs,adv};
+    });
+
+    saveBtn.addEventListener('click', ()=>{
+      if(!window.lastAnalysis){ alert('Belum ada analisis. Tekan Analisis dulu.'); return; }
+      const history = JSON.parse(localStorage.getItem('taniSoilHistory')||'[]');
+      history.unshift(Object.assign({ts:new Date().toISOString()}, window.lastAnalysis));
+      localStorage.setItem('taniSoilHistory', JSON.stringify(history.slice(0,30)));
+      alert('Analisis disimpan ke localStorage.');
+    });
+
+    resetBtn.addEventListener('click', ()=>{
+      document.getElementById('ph').value = 6.5;
+      document.getElementById('moist').value = 50;
+      document.getElementById('soiltype').value = 'loam';
+      resultArea.style.display = 'none';
+      window.lastAnalysis = null;
+    });
+  </script>
+</body>
+</html>
